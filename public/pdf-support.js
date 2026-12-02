@@ -1,6 +1,6 @@
 "use strict";
-// Which "Open the PDF" button the short-link page shows (Felix, 2026-12-02: "display either one
-// depending on browser support"):
+// Which "Open the PDF" button the short-link page shows (one, depending on what the browser
+// can do):
 //   "Open the PDF at page N" (URL with #page=N) where the browser shows PDFs itself and honours
 //     #page=N: Chrome, Edge, Firefox and Safari on a computer;
 //   otherwise a plain "Open the PDF" with "The passage is on page N." next to it: phones and
