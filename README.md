@@ -7,7 +7,9 @@ everything else needs a login or an API token.
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /<slug>` | public | 302 redirect to the target; 404 for unknown slugs |
+| `GET /<slug>` | public | 302 redirect to the target; 404 for unknown slugs. Links to a passage in a PDF get a page instead (see below) |
+| `GET /preview/<slug>.jpg\|png` | public | the screenshot of a PDF link's passage |
+| `GET /download/pdf-highlight-links.zip` | public | the PDF Highlight Links browser extension (file in `DATA_DIR/downloads/`) |
 | `GET /public/*` | public | stylesheet and script of the pages |
 | `GET /login`, `POST /login` | public | sign-in form |
 | `GET /setup?token=…`, `POST /setup` | setup token, only while no login exists | creates the one login, then answers 404 for good |
@@ -16,11 +18,55 @@ everything else needs a login or an API token.
 | `POST /account/password` | login + CSRF token | change the password (needs the current one) |
 | `GET /api/session` | login or token | who is signed in, and the CSRF token for the page |
 | `GET /api/links` | login or token | all links |
-| `POST /api/links` | login or token | create: `{"url": "...", "slug": "..."}`; without `slug` the next free number is used |
+| `POST /api/links` | login or token | create: `{"url": "...", "slug": "..."}`; `{"url": "...", "random": true}` draws a random slug (below); with neither the next free number is used |
 | `PUT /api/links/<slug>` | login or token | change the target: `{"url": "..."}` |
-| `DELETE /api/links/<slug>` | login or token | delete |
+| `DELETE /api/links/<slug>` | login or token | delete (and its preview) |
+| `PUT /api/links/<slug>/preview` | login or token | attach a preview to a PDF link: `{"page": 23, "quote": "...", "image": "<base64 JPEG or PNG, at most 1.5 MB>"}` |
+| `GET`, `DELETE /api/links/<slug>/preview` | login or token | read or remove it |
 
 The old open routes `POST /add`, `GET /redirects` and `GET /success` are gone (404).
+
+## Random slugs
+
+`{"random": true}` draws a slug that is easy to read, say and type on a laptop: lowercase only
+(no Shift), no digits or symbols, consonant-vowel syllables such as `bakuzetenapusedamu`.
+
+| | letters | count |
+| --- | --- | --- |
+| consonants | `b d f g h k m n p r s t v z` | 14 |
+| vowels | `a e u` | 3 |
+
+Left out because they are confused with other characters: `l` (I, 1), `i` (l), `o` (0, O), and
+`c j q w x y` (fewer letters, all easy ones). Since every consonant is followed by a vowel,
+pairs like `rn` (looks like `m`) can't appear. A syllable is one of 42 (5.39 bits); a slug has
+9 syllables, 18 letters, so 42^9 = 4.1 × 10^14 slugs, about **48.5 bits**. With at most 5000
+links and 240 redirects per minute and address, guessing a link takes on the order of a
+million years per address. A slug that is already taken is drawn again (up to 20 times).
+
+## Links to a passage in a PDF
+
+Browsers highlight `#:~:text=...` (text fragments) on web pages but not in PDFs. For short links
+whose target is a PDF passage, `GET /<slug>` serves a small page instead of the redirect when the
+link has a preview, or when the target's path ends in `.pdf` and has `#page=N` or a text fragment.
+Short links for this use the host name `src.felkru.com` (same app, same slugs).
+
+- **With the PDF Highlight Links extension** (its content script marks the page): the page hands
+  the full target URL, fragment included, to the extension, which opens the PDF at the passage.
+- **Without it**: the screenshot of the passage (highlighted), the page number, the passage as
+  text, one button to the PDF, and how to install the extension (unpacked for now; it is not in
+  the Chrome Web Store yet).
+- **Which PDF button** (`public/pdf-support.js`, tested in `test/pdf-links.test.js`): "Open the PDF
+  at page N" (`#page=N`) where the browser shows PDFs itself and honours `#page`: Chrome, Edge,
+  Firefox and Safari on a computer. Otherwise a plain "Open the PDF" with "The passage is on
+  page N" next to it: phones and tablets (mobile Chrome downloads PDFs, iOS ignores page
+  anchors; iPadOS is told apart from a Mac by its touch points), and browsers that report
+  `navigator.pdfViewerEnabled === false`.
+- Previews are files in `DATA_DIR/previews/` (`<slug>.json` with page and quote, `<slug>.jpg` or
+  `.png`), not in the database; deleting a link deletes its preview.
+- **Usage counts**: the page sends anonymous events to the self-hosted Umami at
+  stats.corrigible.org (`interstitial_shown_no_extension`, `install_clicked`,
+  `interstitial_handoff`; event names only, no slug, target or text). Off with the page's
+  "Don't count my visits" button, or Do Not Track / Global Privacy Control.
 
 ## Login
 
@@ -98,6 +144,7 @@ exists already, `429` too many requests or wrong tries.
 | `SESSION_SECRET` | at least 32 characters; without it browser login is switched off |
 | `API_TOKEN` | at least 32 characters; without it the token API is switched off |
 | `SETUP_TOKEN` | at least 32 characters; only needed for the first-time setup |
+| `DATA_DIR` | default `./data`; previews and the extension download live here (a volume on the server) |
 
 Redirects work without any of the three secrets; the admin side then stays closed.
 No secret belongs in this repository: they live in the environment of the server.

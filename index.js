@@ -5,6 +5,10 @@ const express = require("express");
 const auth = require("./lib/auth");
 const rules = require("./lib/validate");
 const pages = require("./lib/pages");
+const { Previews } = require("./lib/previews");
+const { pdfInfo, isPdfLink, interstitialPage } = require("./lib/interstitial");
+const { randomSlug } = require("./lib/slug");
+const fs = require("fs");
 
 const USERNAME_RE = /^[a-z0-9][a-z0-9._@+-]{0,63}$/;
 
@@ -32,6 +36,10 @@ function createApp({ store, config }) {
   };
   const redirectRate = new auth.RateWindow(config.redirectsPerMinute || 240, 60_000);
   const adminRate = new auth.RateWindow(config.adminPerMinute || 120, 60_000);
+  const dataDir = config.dataDir || path.join(__dirname, "data");
+  const previews = new Previews(path.join(dataDir, "previews"));
+  const downloadsDir = path.join(dataDir, "downloads");
+  const newSlug = config.randomSlug || (() => randomSlug());
 
   const app = express();
   app.disable("x-powered-by");
@@ -128,7 +136,11 @@ function createApp({ store, config }) {
   app.use("/public", (req, res) => res.status(404).json({ error: "not found" }));
 
   app.use(express.urlencoded({ extended: false, limit: "8kb", parameterLimit: 20 }));
-  app.use(express.json({ limit: "8kb" }));
+  // Previews carry a screenshot: their route parses its own, larger body after the login check.
+  const PREVIEW_PATH = /^\/api\/links\/[^/]+\/preview$/;
+  const smallJson = express.json({ limit: "8kb" });
+  const previewJson = express.json({ limit: "2100kb" });
+  app.use((req, res, next) => (PREVIEW_PATH.test(req.path) ? next() : smallJson(req, res, next)));
 
   // ---- pages --------------------------------------------------------------------------------
   app.get("/", limit(adminRate), identify, (req, res) => {
@@ -267,7 +279,7 @@ function createApp({ store, config }) {
   });
 
   api.get("/links", (req, res) => {
-    const links = [...store.links].map(([slug, url]) => ({ slug, url }));
+    const links = [...store.links].map(([slug, url]) => ({ slug, url, preview: Boolean(rules.SLUG_RE.test(slug) && previews.get(slug)) }));
     res.json({ count: links.length, links });
   });
 
@@ -275,7 +287,12 @@ function createApp({ store, config }) {
     const target = rules.normalizeTarget(req.body.url, ownHost);
     if (!target.ok) return res.status(400).json({ error: target.error });
     let slug = req.body.slug;
-    if (slug === undefined || slug === null || slug === "") {
+    if (req.body.random === true && (slug === undefined || slug === null || slug === "")) {
+      // easy to type and read (see lib/slug.js); a taken one is drawn again
+      slug = newSlug();
+      for (let i = 0; i < 20 && store.links.has(slug); i++) slug = newSlug();
+      if (store.links.has(slug)) return res.status(503).json({ error: "no free random slug found, try again" });
+    } else if (slug === undefined || slug === null || slug === "") {
       let n = store.links.size;
       while (store.links.has(String(n))) n += 1;
       slug = String(n);
@@ -313,12 +330,49 @@ function createApp({ store, config }) {
     const slug = existing(req, res);
     if (slug === null) return;
     await store.deleteLink(slug);
+    previews.remove(slug);
     log(`links: deleted "${slug}" (${req.auth.kind})`);
     res.json({ deleted: slug });
   })));
 
+  // Preview of a link to a passage in a PDF: { page, quote, image (base64 JPEG or PNG) }.
+  api.put("/links/:slug/preview", previewJson, (req, res) => {
+    const slug = req.params.slug;
+    if (!store.links.has(slug)) return res.status(404).json({ error: "no such slug" });
+    const r = previews.put(slug, req.body || {});
+    if (r.error) return res.status(400).json({ error: r.error });
+    log(`links: preview for "${slug}" (${req.auth.kind})`);
+    res.json({ slug, preview: r.preview });
+  });
+  api.get("/links/:slug/preview", (req, res) => {
+    const meta = store.links.has(req.params.slug) && previews.get(req.params.slug);
+    if (!meta) return res.status(404).json({ error: "no preview" });
+    res.json({ slug: req.params.slug, preview: meta });
+  });
+  api.delete("/links/:slug/preview", (req, res) => {
+    previews.remove(req.params.slug);
+    res.json({ deleted: req.params.slug });
+  });
+
   api.use((req, res) => res.status(404).json({ error: "not found" }));
   app.use("/api", api);
+
+  // ---- public files of PDF highlight links: screenshots and the extension -------------------
+  app.get("/preview/:file", limit(redirectRate), (req, res) => {
+    const m = /^([A-Za-z0-9_-]{1,64})\.(jpg|png)$/.exec(req.params.file);
+    const img = m && store.links.has(m[1]) && previews.image(m[1]);
+    if (!img || !img.path.endsWith("." + m[2])) return res.status(404).json({ error: "not found" });
+    res.set("Cache-Control", "public, max-age=3600");
+    res.type(img.type);
+    fs.createReadStream(img.path).on("error", () => res.status(404).end()).pipe(res);
+  });
+
+  app.get("/download/pdf-highlight-links.zip", limit(redirectRate), (req, res) => {
+    const file = path.join(downloadsDir, "pdf-highlight-links.zip");
+    if (!fs.existsSync(file)) return res.status(404).json({ error: "not available yet" });
+    res.set("Cache-Control", "no-cache");
+    res.download(file, "pdf-highlight-links.zip");
+  });
 
   // ---- the public part: following a short link ------------------------------------------------
   app.get("/:slug", limit(redirectRate), (req, res) => {
@@ -329,6 +383,18 @@ function createApp({ store, config }) {
     const target = store.links.get(req.params.slug);
     if (typeof target !== "string" || !/^https?:\/\//i.test(target)) {
       return res.status(404).json({ error: "invalid URL" });
+    }
+    // A passage in a PDF: a page that hands the link to the extension, or shows where it is.
+    const info = pdfInfo(target);
+    const preview = rules.SLUG_RE.test(req.params.slug) ? previews.get(req.params.slug) : null;
+    if (isPdfLink(info, preview)) {
+      res.set({
+        "Content-Security-Policy":
+          "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+          "connect-src https://stats.corrigible.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "Referrer-Policy": "no-referrer",
+      });
+      return res.send(interstitialPage({ slug: req.params.slug, target, info, preview }));
     }
     // As before the login was added: a plain 302 without cache or referrer rules of its own.
     res.removeHeader("Cache-Control");
@@ -356,6 +422,7 @@ function configFromEnv(env = process.env) {
     sessionSecret: env.SESSION_SECRET || "",
     apiToken: env.API_TOKEN || "",
     setupToken: env.SETUP_TOKEN || "",
+    dataDir: env.DATA_DIR || "",
   };
 }
 

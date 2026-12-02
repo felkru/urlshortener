@@ -14,6 +14,9 @@ COPY public ./public
 COPY views ./views
 COPY scripts ./scripts
 
+# Previews and downloads of PDF highlight links (mount a volume here to keep them).
+RUN mkdir -p /home/node/app/data && chown node:node /home/node/app/data
+
 # No root in the container, and node directly (no npm process kept in memory).
 USER node
 EXPOSE 3000

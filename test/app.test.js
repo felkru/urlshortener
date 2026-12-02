@@ -14,7 +14,7 @@ const PASSWORD = "correct horse battery staple";
 async function boot(overrides = {}) {
   const store = new MemoryStore({ blog: "https://example.org/blog", 7: "https://example.org/seven", "straße": "https://example.org/legacy" });
   await store.load();
-  const config = { sessionSecret: "k".repeat(40), apiToken: API_TOKEN, setupToken: SETUP_TOKEN, log: () => {}, ...overrides };
+  const config = { sessionSecret: "k".repeat(40), apiToken: API_TOKEN, setupToken: SETUP_TOKEN, log: () => {}, dataDir: require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "short-")), ...overrides };
   const holder = { config };
   const server = await new Promise((resolve) => {
     // The origin is only known once the port is; createApp reads it at call time.
