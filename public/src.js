@@ -16,7 +16,7 @@
       fetch("https://stats.corrigible.org/api/send", {
         method: "POST", keepalive: true, credentials: "omit",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "event", payload: { website: WEBSITE, hostname: "src.felkru.com", url: "/interstitial", name: name, language: navigator.language, screen: screen.width + "x" + screen.height } }),
+        body: JSON.stringify({ type: "event", payload: { website: WEBSITE, hostname: "src.felkru.com", url: "/interstitial", name: name } }),
       }).catch(function () {});
     } catch (e) { /* ignore */ }
   }
@@ -31,17 +31,33 @@
   });
   showCountState();
 
-  // The extension's content script marks the page; it then opens the PDF at the passage.
+  document.getElementById("download").addEventListener("click", function () { count("install_clicked"); });
+
+  // The extension's content script marks the page; it then opens the PDF at the passage and
+  // answers. Without an answer in 3 seconds the page shows its normal content again.
   const installed = document.documentElement.dataset.pdfHighlightLinks;
   if (installed) {
-    document.getElementById("handoff").hidden = false;
-    document.getElementById("install").hidden = true;
-    count("interstitial_handoff");
-    window.postMessage({ source: "src-interstitial", type: "open", url: target }, location.origin);
-    return;
+    const handoff = document.getElementById("handoff");
+    const install = document.getElementById("install");
+    handoff.hidden = false;
+    install.hidden = true;
+    const id = Math.random().toString(36).slice(2);
+    let answered = false;
+    window.addEventListener("message", function (e) {
+      if (e.source !== window || !e.data || e.data.source !== "pdfhl-extension" || e.data.id !== id) return;
+      answered = true;
+      if (e.data.ok) count("interstitial_handoff");
+      else { handoff.textContent = "The extension couldn't open this PDF; use the button below."; install.hidden = false; }
+    });
+    setTimeout(function () {
+      if (answered) return;
+      handoff.hidden = true;
+      install.hidden = false;
+    }, 3000);
+    window.postMessage({ source: "src-interstitial", type: "open", url: target, id: id }, location.origin);
+  } else {
+    count("interstitial_shown_no_extension");
   }
-  count("interstitial_shown_no_extension");
-  document.getElementById("download").addEventListener("click", function () { count("install_clicked"); });
 
   // One PDF button, depending on what the browser can do with #page=N.
   const works = window.pdfSupport && window.pdfSupport.pageAnchorWorks(navigator.userAgent, navigator.pdfViewerEnabled, navigator.maxTouchPoints, navigator.platform);

@@ -99,7 +99,7 @@ test("short-link page for PDF passages; other links still redirect", async () =>
   assert.match(res.headers.get("content-security-policy"), /connect-src https:\/\/stats\.corrigible\.org/);
   assert.equal(res.headers.get("referrer-policy"), "no-referrer");
   assert.match(html, /page 23/);
-  assert.match(html, /src="\/preview\/pdftext\.png"/);
+  assert.match(html, /src="\/preview\/pdftext\.png\?v=/);
   assert.match(html, /our five largest customers &lt;b&gt;/, "quote escaped");
   assert.match(html, /href="https:\/\/web\.archive\.org\/web\/20230616095852id_\/https:\/\/example\.org\/report\.pdf#page=23"/);
   assert.match(html, /id="open-plain" href="https:\/\/web\.archive\.org\/web\/20230616095852id_\/https:\/\/example\.org\/report\.pdf"/);
@@ -147,4 +147,16 @@ test("PDF button: page anchor only where the browser shows PDFs and honours #pag
   assert.equal(pageAnchorWorks(ua.iphone, true, 5), false);
   assert.equal(pageAnchorWorks(ua.ipadDesktopMode, true, 5), false, "iPadOS looks like a Mac but has touch");
   assert.equal(pageAnchorWorks(ua.chromeMac, false, 0), false, "PDF viewer switched off (downloads instead)");
+});
+
+test("changing a link's target drops its preview; preview routes accept a trailing slash", async () => {
+  const t = await boot();
+  const body = { page: 2, quote: "q", image: PNG.toString("base64") };
+  assert.equal((await t.call("/api/links/pdftext/preview/", json("PUT", body))).status, 200);
+  const html = await (await t.call("/pdftext")).text();
+  assert.match(html, /src="\/preview\/pdftext\.png\?v=[0-9a-z]+"/, "versioned image URL");
+  assert.equal((await t.call("/api/links/pdftext", json("PUT", { url: `${PDF}#page=9` }))).status, 200);
+  assert.equal((await t.call("/api/links/pdftext/preview", { headers: bearer })).status, 404);
+  assert.match(await (await t.call("/pdftext")).text(), /page 9/);
+  await t.close();
 });

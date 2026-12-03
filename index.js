@@ -137,7 +137,7 @@ function createApp({ store, config }) {
 
   app.use(express.urlencoded({ extended: false, limit: "8kb", parameterLimit: 20 }));
   // Previews carry a screenshot: their route parses its own, larger body after the login check.
-  const PREVIEW_PATH = /^\/api\/links\/[^/]+\/preview$/;
+  const PREVIEW_PATH = /^\/api\/links\/[^/]+\/preview\/?$/i; // as loose as Express's own route matching
   const smallJson = express.json({ limit: "8kb" });
   const previewJson = express.json({ limit: "2100kb" });
   app.use((req, res, next) => (PREVIEW_PATH.test(req.path) ? next() : smallJson(req, res, next)));
@@ -321,6 +321,7 @@ function createApp({ store, config }) {
     if (slug === null) return;
     const target = rules.normalizeTarget(req.body.url, ownHost);
     if (!target.ok) return res.status(400).json({ error: target.error });
+    if (store.links.get(slug) !== target.url) previews.remove(slug); // a preview belongs to its target
     await store.putLink(slug, target.url);
     log(`links: changed "${slug}" (${req.auth.kind})`);
     res.json({ slug, url: target.url, short_url: shortUrl(slug) });
@@ -362,7 +363,8 @@ function createApp({ store, config }) {
     const m = /^([A-Za-z0-9_-]{1,64})\.(jpg|png)$/.exec(req.params.file);
     const img = m && store.links.has(m[1]) && previews.image(m[1]);
     if (!img || !img.path.endsWith("." + m[2])) return res.status(404).json({ error: "not found" });
-    res.set("Cache-Control", "public, max-age=3600");
+    // the page links it with ?v=<version>, so a replaced screenshot gets a new URL
+    res.set("Cache-Control", "public, max-age=600");
     res.type(img.type);
     fs.createReadStream(img.path).on("error", () => res.status(404).end()).pipe(res);
   });
