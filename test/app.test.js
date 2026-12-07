@@ -423,8 +423,11 @@ test("public-only hosts: / is the page with a box for the code", async () => {
     assert.match(page.csp, /form-action 'self'/);
     for (const q of ["fazaza-fahumu-fafefu", "Fazaza%20Fahumu%20Fafefu", "fazazafahumufafefu", "https%3A%2F%2Fsrc.example.test%2Ffazaza-fahumu-fafefu", "blog"]) {
       const res = await get("/?q=" + q);
-      assert.equal(res.status, 302, q);
-      assert.equal(res.location, q === "blog" ? "/blog" : "/fazazafahumufafefu", q);
+      assert.equal(res.status, 200, q);
+      // a page that moves on by itself, not a redirect (form-action would block a redirect to another site)
+      const to = q === "blog" ? "/blog" : "/fazazafahumufafefu";
+      assert.ok(res.body.includes(`<meta http-equiv="refresh" content="0; url=${to}" />`), q);
+      assert.ok(res.body.includes(`<a href="${to}">`), q);
     }
     const miss = await get("/?q=fazaza-fahumu-fafefx%3Cb%3E");
     assert.equal(miss.status, 404);

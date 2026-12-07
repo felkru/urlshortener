@@ -155,7 +155,7 @@ function createApp({ store, config }) {
 
   // ---- pages --------------------------------------------------------------------------------
   // On a public-only host "/" is the "open a source" page: a box for the code under a source, so
-  // the code need not be typed into the address bar. /?q=<code> redirects to the short link.
+  // the code need not be typed into the address bar. /?q=<code> answers with a page that moves on to the short link.
   const typedSlug = (text) => String(text).trim().replace(/^.*\//, "").toLowerCase().replace(/[\s-]+/g, "");
   app.get("/", (req, res, next) => {
     if (!publicOnly(req)) return next();
@@ -168,7 +168,7 @@ function createApp({ store, config }) {
       if (!q.trim()) return res.send(pages.lookupPage({ host }));
       const exact = q.trim().replace(/^.*\//, "");
       const slug = typeof store.links.get(exact) === "string" ? exact : typedSlug(q);
-      if (slug && typeof store.links.get(slug) === "string") return res.redirect(302, "/" + encodeURIComponent(slug));
+      if (slug && typeof store.links.get(slug) === "string") return res.send(pages.lookupFoundPage(slug));
       res.status(404).send(pages.lookupPage({
         host, value: q,
         error: "No source has this code. Check the letters: they alternate consonant and vowel, and the only vowels are a, e and u.",
