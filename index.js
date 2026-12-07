@@ -73,10 +73,11 @@ function createApp({ store, config }) {
   // Host names that only serve the public part (short links, previews, the download): the login,
   // the admin page and the API answer 404 there, so they stay reachable through the main host only.
   const publicOnlyHosts = new Set((config.publicOnlyHosts || []).map((h) => String(h).trim().toLowerCase()).filter(Boolean));
-  const ADMIN_PATH = /^\/(?:$|(?:api|login|logout|setup|account)(?:\/|$))/i;
+  const ADMIN_PATH = /^\/(?:api|login|logout|setup|account)(?:\/|$)/i;
+  const hostOf = (req) => String(req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
+  const publicOnly = (req) => publicOnlyHosts.has(hostOf(req));
   app.use((req, res, next) => {
-    const host = String(req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
-    if (publicOnlyHosts.has(host) && ADMIN_PATH.test(req.path)) return res.status(404).json({ error: "not found" });
+    if (publicOnly(req) && ADMIN_PATH.test(req.path)) return res.status(404).json({ error: "not found" });
     next();
   });
 
@@ -153,6 +154,28 @@ function createApp({ store, config }) {
   app.use((req, res, next) => (PREVIEW_PATH.test(req.path) ? next() : smallJson(req, res, next)));
 
   // ---- pages --------------------------------------------------------------------------------
+  // On a public-only host "/" is the "open a source" page: a box for the code under a source, so
+  // the code need not be typed into the address bar. /?q=<code> redirects to the short link.
+  const typedSlug = (text) => String(text).trim().replace(/^.*\//, "").toLowerCase().replace(/[\s-]+/g, "");
+  app.get("/", (req, res, next) => {
+    if (!publicOnly(req)) return next();
+    limit(redirectRate)(req, res, () => {
+      res.set("Content-Security-Policy",
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://stats.corrigible.org; " +
+        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+      const host = hostOf(req);
+      const q = typeof req.query.q === "string" ? req.query.q.slice(0, 200) : "";
+      if (!q.trim()) return res.send(pages.lookupPage({ host }));
+      const exact = q.trim().replace(/^.*\//, "");
+      const slug = typeof store.links.get(exact) === "string" ? exact : typedSlug(q);
+      if (slug && typeof store.links.get(slug) === "string") return res.redirect(302, "/" + encodeURIComponent(slug));
+      res.status(404).send(pages.lookupPage({
+        host, value: q,
+        error: "No source has this code. Check the letters: they alternate consonant and vowel, and the only vowels are a, e and u.",
+      }));
+    });
+  });
+
   app.get("/", limit(adminRate), identify, (req, res) => {
     const host = String(req.headers.host || "").toLowerCase();
     if (host !== ownHost && !/^localhost(:\d+)?$/.test(host)) {

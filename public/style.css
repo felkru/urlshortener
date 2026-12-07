@@ -39,4 +39,9 @@ td.actions button { margin-left: 6px; }
 .notice.error { border-color: var(--danger); color: var(--danger); }
 .notice.ok { border-color: var(--accent); }
 summary { cursor: pointer; }
+/* the "open a source" page */
+code { font: 0.95em ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+#code { font: 1.05rem ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.02em; }
+.fine { font-size: 0.85rem; color: var(--muted); }
+.narrow button.link { width: auto; margin: 0; padding: 0; border: none; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
 #count, #who { color: var(--muted); font-size: 0.9rem; }

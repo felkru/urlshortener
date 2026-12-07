@@ -385,8 +385,10 @@ test("typed slugs: hyphens, spaces and capitals are ignored, the exact slug wins
 function asHost(origin, host, path, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = require("http").request(origin + path, { method: "GET", headers: { ...headers, Host: host } }, (res) => {
-      res.resume();
-      res.on("end", () => resolve({ status: res.statusCode, location: res.headers.location }));
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => { body += c; });
+      res.on("end", () => resolve({ status: res.statusCode, location: res.headers.location, body, csp: res.headers["content-security-policy"] }));
     });
     req.on("error", reject);
     req.end();
@@ -398,7 +400,7 @@ test("public-only hosts serve short links but no login, admin page or API", asyn
   try {
     const get = (path, headers) => asHost(t.origin, "src.example.test", path, headers);
     assert.equal((await get("/blog")).location, "https://example.org/blog");
-    for (const path of ["/", "/login", "/setup", "/setup?token=x", "/api/links", "/api/session", "/API/links", "/Login", "/account/password", "/logout"]) {
+    for (const path of ["/login", "/setup", "/setup?token=x", "/api/links", "/api/session", "/API/links", "/Login", "/account/password", "/logout"]) {
       assert.equal((await get(path)).status, 404, path);
     }
     assert.equal((await get("/api/links", bearer)).status, 404);
@@ -406,5 +408,32 @@ test("public-only hosts serve short links but no login, admin page or API", asyn
     // the main host is unchanged
     assert.equal((await t.call("/api/links", { headers: bearer })).status, 200);
     assert.equal((await t.call("/login")).status, 200);
+  } finally { await t.close(); }
+});
+
+test("public-only hosts: / is the page with a box for the code", async () => {
+  const t = await boot({ publicOnlyHosts: ["src.example.test"] });
+  try {
+    await t.store.putLink("fazazafahumufafefu", "https://example.org/typed");
+    const get = (path) => asHost(t.origin, "src.example.test", path);
+    const page = await get("/");
+    assert.equal(page.status, 200);
+    assert.match(page.body, /<form method="get" action="\/" class="card" id="lookup">/);
+    assert.match(page.body, /src\.example\.test\//);
+    assert.match(page.csp, /form-action 'self'/);
+    for (const q of ["fazaza-fahumu-fafefu", "Fazaza%20Fahumu%20Fafefu", "fazazafahumufafefu", "https%3A%2F%2Fsrc.example.test%2Ffazaza-fahumu-fafefu", "blog"]) {
+      const res = await get("/?q=" + q);
+      assert.equal(res.status, 302, q);
+      assert.equal(res.location, q === "blog" ? "/blog" : "/fazazafahumufafefu", q);
+    }
+    const miss = await get("/?q=fazaza-fahumu-fafefx%3Cb%3E");
+    assert.equal(miss.status, 404);
+    assert.match(miss.body, /No source has this code/);
+    assert.doesNotMatch(miss.body, /<b>/); // what was typed comes back escaped
+    assert.equal((await get("/?q=")).status, 200);
+    assert.equal((await get("/?q=a&q=b")).status, 200); // a repeated field is not a code
+    // the main host keeps its own "/": the admin page behind the login
+    assert.equal((await t.call("/")).status, 303);
+    assert.equal((await t.call("/?q=blog")).status, 303);
   } finally { await t.close(); }
 });

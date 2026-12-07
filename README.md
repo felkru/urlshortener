@@ -32,6 +32,11 @@ wins, so existing slugs with a hyphen or a capital keep working.
 
 Extra host names: `PUBLIC_ONLY_HOSTS` (comma-separated) lists host names that serve only the public
 part (short links, previews, the download). The login, the admin page and the API answer 404 there.
+On such a host `/` is the "open a source" page: a box for the code of a short link, so the code
+need not be typed into the address bar (where a browser may send each keystroke to its search
+engine for suggestions). `/?q=<code>` redirects to the short link; a pasted full link works too.
+The page counts `lookup_submitted` (event name only, never the code) in the self-hosted Umami,
+with the same off switch, Do Not Track and Global Privacy Control rules as the PDF passage page.
 
 ## Random slugs
 
