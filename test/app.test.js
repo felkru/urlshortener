@@ -360,3 +360,51 @@ test("client address: Cloudflare's header counts only when Cloudflare connected"
   assert.equal(auth.ipKey("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
   assert.equal(auth.ipKey("2001:db8::1"), "2001:db8:0:0::/64");
 });
+
+test("typed slugs: hyphens, spaces and capitals are ignored, the exact slug wins", async () => {
+  const t = await boot();
+  try {
+    await t.store.putLink("fazazafahumufafefu", "https://example.org/typed");
+    await t.store.putLink("my-link", "https://example.org/hyphen");
+    await t.store.putLink("mylink", "https://example.org/plain");
+    for (const typed of ["fazaza-fahumu-fafefu", "Fazazafahumufafefu", "FAZAZA-FAHUMU-FAFEFU", "fazaza%20fahumu%20fafefu"]) {
+      const res = await t.call("/" + typed);
+      assert.equal(res.status, 302, typed);
+      assert.equal(res.headers.get("location"), "/fazazafahumufafefu", typed);
+    }
+    assert.equal((await t.call("/fazazafahumufafefu")).headers.get("location"), "https://example.org/typed");
+    // an existing slug with a hyphen is served as it is, not folded onto its neighbour
+    assert.equal((await t.call("/my-link")).headers.get("location"), "https://example.org/hyphen");
+    assert.equal((await t.call("/mylink")).headers.get("location"), "https://example.org/plain");
+    assert.equal((await t.call("/fazaza-fahumu-fafeFX")).status, 404);
+    assert.equal((await t.call("/---")).status, 404);
+  } finally { await t.close(); }
+});
+
+// fetch() does not let a test set the Host header, so these requests use http directly.
+function asHost(origin, host, path, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = require("http").request(origin + path, { method: "GET", headers: { ...headers, Host: host } }, (res) => {
+      res.resume();
+      res.on("end", () => resolve({ status: res.statusCode, location: res.headers.location }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+test("public-only hosts serve short links but no login, admin page or API", async () => {
+  const t = await boot({ publicOnlyHosts: ["src.example.test"] });
+  try {
+    const get = (path, headers) => asHost(t.origin, "src.example.test", path, headers);
+    assert.equal((await get("/blog")).location, "https://example.org/blog");
+    for (const path of ["/", "/login", "/setup", "/setup?token=x", "/api/links", "/api/session", "/API/links", "/Login", "/account/password", "/logout"]) {
+      assert.equal((await get(path)).status, 404, path);
+    }
+    assert.equal((await get("/api/links", bearer)).status, 404);
+    assert.equal((await asHost(t.origin, "SRC.EXAMPLE.TEST:443", "/api/links", bearer)).status, 404);
+    // the main host is unchanged
+    assert.equal((await t.call("/api/links", { headers: bearer })).status, 200);
+    assert.equal((await t.call("/login")).status, 200);
+  } finally { await t.close(); }
+});

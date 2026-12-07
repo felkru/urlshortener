@@ -70,6 +70,16 @@ function createApp({ store, config }) {
     next();
   });
 
+  // Host names that only serve the public part (short links, previews, the download): the login,
+  // the admin page and the API answer 404 there, so they stay reachable through the main host only.
+  const publicOnlyHosts = new Set((config.publicOnlyHosts || []).map((h) => String(h).trim().toLowerCase()).filter(Boolean));
+  const ADMIN_PATH = /^\/(?:$|(?:api|login|logout|setup|account)(?:\/|$))/i;
+  app.use((req, res, next) => {
+    const host = String(req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
+    if (publicOnlyHosts.has(host) && ADMIN_PATH.test(req.path)) return res.status(404).json({ error: "not found" });
+    next();
+  });
+
   function tooMany(res, seconds, asPage) {
     res.set("Retry-After", String(seconds));
     res.status(429);
@@ -382,7 +392,15 @@ function createApp({ store, config }) {
       res.set("Retry-After", "5");
       return res.status(503).json({ error: "starting up, try again in a moment" });
     }
-    const target = store.links.get(req.params.slug);
+    let target = store.links.get(req.params.slug);
+    if (typeof target !== "string") {
+      // Typed by hand: "Fazaza-fahumu fafefu" means "fazazafahumufafefu". The exact slug always
+      // wins, so an existing slug with a hyphen or a capital keeps working.
+      const typed = req.params.slug.toLowerCase().replace(/[\s-]+/g, "");
+      if (typed && typed !== req.params.slug && typeof store.links.get(typed) === "string") {
+        return res.redirect(302, "/" + encodeURIComponent(typed));
+      }
+    }
     if (typeof target !== "string" || !/^https?:\/\//i.test(target)) {
       return res.status(404).json({ error: "invalid URL" });
     }
@@ -421,6 +439,7 @@ function createApp({ store, config }) {
 function configFromEnv(env = process.env) {
   return {
     publicOrigin: (env.PUBLIC_ORIGIN || "https://url.felkru.com").replace(/\/+$/, ""),
+    publicOnlyHosts: (env.PUBLIC_ONLY_HOSTS || "").split(","),
     sessionSecret: env.SESSION_SECRET || "",
     apiToken: env.API_TOKEN || "",
     setupToken: env.SETUP_TOKEN || "",

@@ -26,6 +26,13 @@ everything else needs a login or an API token.
 
 The old open routes `POST /add`, `GET /redirects` and `GET /success` are gone (404).
 
+Typed by hand: when a slug is unknown as written, hyphens, spaces and capitals are dropped and the
+result is tried (`Fazaza-fahumu-fafefu` redirects to `/fazazafahumufafefu`). The exact slug always
+wins, so existing slugs with a hyphen or a capital keep working.
+
+Extra host names: `PUBLIC_ONLY_HOSTS` (comma-separated) lists host names that serve only the public
+part (short links, previews, the download). The login, the admin page and the API answer 404 there.
+
 ## Random slugs
 
 `{"random": true}` draws a slug that is easy to read, say and type on a laptop: lowercase only

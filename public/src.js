@@ -16,7 +16,7 @@
       fetch("https://stats.corrigible.org/api/send", {
         method: "POST", keepalive: true, credentials: "omit",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "event", payload: { website: WEBSITE, hostname: "src.felkru.com", url: "/interstitial", name: name } }),
+        body: JSON.stringify({ type: "event", payload: { website: WEBSITE, hostname: location.hostname, url: "/interstitial", name: name } }),
       }).catch(function () {});
     } catch (e) { /* ignore */ }
   }
